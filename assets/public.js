@@ -8,8 +8,9 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const safeUrl = u => /^(https:\/\/|assets\/|\/)/.test(u || '') ? u : '';
   const CFG = window.TC_CONFIG || {};
-  const sb = (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase)
-    ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } }) : null;
+  const KEYS = [CFG.SUPABASE_ANON_KEY, CFG.SUPABASE_ANON_KEY_ALT].filter(Boolean);
+  const mk = k => window.supabase.createClient(CFG.SUPABASE_URL, k, { auth: { persistSession: false, autoRefreshToken: false } });
+  let sb = (CFG.SUPABASE_URL && KEYS.length && window.supabase) ? mk(KEYS[0]) : null;
   let site = { email: 'teacraftnz@gmail.com', show_prices: false };
   const CAT = {
     milk: { bg: 'linear-gradient(135deg,#d9c9ee,#f0e5f4)', cup: 'linear-gradient(90deg,#9b7ab7,#c4a9d6,#8f6ca9)', e: '💜' },
@@ -28,7 +29,8 @@
   }
   function applySite() {
     const addr = String(site.address || '').split('\n').map(esc).join('<br>'), box = $('#siteContact');
-    if (box) box.innerHTML = [addr, '<br>' + esc(site.hours_text || ''), site.phone ? `<a href="tel:${esc(String(site.phone).replace(/[^+\d]/g, ''))}">${esc(site.phone)}</a>` : '', `<a href="mailto:${esc(site.email)}">${esc(site.email)}</a>`].filter(Boolean).join('<br>');
+    const dir = site.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(site.address).replace(/\n/g, ', '))}" target="_blank" rel="noopener">Get directions</a>` : '';
+    if (box) box.innerHTML = [addr, dir, '<br>' + esc(site.hours_text || ''), site.phone ? `<a href="tel:${esc(String(site.phone).replace(/[^+\d]/g, ''))}">${esc(site.phone)}</a>` : '', `<a href="mailto:${esc(site.email)}">${esc(site.email)}</a>`].filter(Boolean).join('<br>');
     const soc = $('#siteSocials');
     if (soc) {
       const defs = [['instagram_url', '◎', 'Instagram'], ['tiktok_url', '♪', 'TikTok'], ['facebook_url', 'f', 'Facebook']];
@@ -37,19 +39,54 @@
     const an = $('#announce');
     if (an) { an.textContent = site.announcement_enabled ? site.announcement_text : ''; an.hidden = !(site.announcement_enabled && site.announcement_text); }
   }
-  async function load() {
-    if (!sb) { document.documentElement.dataset.shop = 'basic'; return; }
-    let live = false;
+  const CACHE = 'tc_menu_cache';
+  const bad = r => r.error && (r.status === 401 || r.status === 403 || /api key|jwt|apikey/i.test(r.error.message || ''));
+  function showMenu(list) {
+    const grid = $('#drinkGrid');
+    grid.innerHTML = list.length ? list.map(cardHTML).join('') : '<p class="menu-status">Our menu is being updated. Come and see us in the café!</p>';
+  }
+  async function fetchAll() {
+    return Promise.all([
+      sb.from('site_info').select('*').eq('id', 1).single(),
+      sb.from('menu_items').select('*').eq('is_active', true).order('sort_order').order('created_at')]);
+  }
+  const EVC = 'tc_events_cache';
+  function showEvents(list) {
+    const g = $('#eventGrid'); if (!g) return;
+    g.innerHTML = list.length ? list.map(e => `<article class="event" data-c="${esc(e.color)}"><div class="event-date">${esc(e.when_text)}</div><div class="event-emoji" aria-hidden="true">${esc(e.emoji)}</div><h3>${esc(e.title)}</h3><p>${esc(e.description)}</p><a href="mailto:${esc(site.email)}?subject=${encodeURIComponent('Question about ' + e.title)}">Ask us about it ↗</a></article>`).join('')
+      : '<p class="menu-status">New workshops are coming soon. Ask us in the café what’s on!</p>';
+  }
+  async function loadEvents() {
+    const g = $('#eventGrid'); if (!g) return;
+    if (!sb) { g.innerHTML = '<p class="menu-status">Come and see us in the café to find out what’s on!</p>'; return; }
     try {
-      const [si, mi] = await Promise.all([
-        sb.from('site_info').select('*').eq('id', 1).single(),
-        sb.from('menu_items').select('*').eq('is_active', true).order('sort_order').order('created_at')]);
+      const r = await sb.from('events').select('*').eq('is_active', true).order('sort_order').order('created_at');
+      if (r.error) throw r.error; showEvents(r.data);
+      try { localStorage.setItem(EVC, JSON.stringify(r.data)); } catch (e) { }
+    } catch (err) {
+      console.warn('Tea Craft: could not load events.', err);
+      let c = null; try { c = JSON.parse(localStorage.getItem(EVC) || 'null'); } catch (e) { }
+      if (Array.isArray(c)) showEvents(c); else g.innerHTML = '<p class="menu-status">We couldn’t load our events just now. Please refresh, or ask us in the café.</p>';
+    }
+  }
+  async function load() {
+    if (!sb) { document.documentElement.dataset.shop = 'basic'; loadEvents(); $('#drinkGrid').innerHTML = '<p class="menu-status">Come and see us in the café for our full menu!</p>'; return; }
+    let live = false, si, mi;
+    try {
+      [si, mi] = await fetchAll();
+      if ((bad(si) || bad(mi)) && KEYS[1]) { sb = mk(KEYS[1]); [si, mi] = await fetchAll(); } // first key rejected: try the backup key
       if (si.error || mi.error) throw (si.error || mi.error);
-      site = Object.assign(site, si.data);
-      if (mi.data.length) $('#drinkGrid').innerHTML = mi.data.map(cardHTML).join('');
-      live = true;
-    } catch (err) { console.warn('Tea Craft: could not reach the database, showing the built-in menu.', err); }
-    applySite(); document.documentElement.dataset.shop = live ? 'live' : 'basic';
+      site = Object.assign(site, si.data); showMenu(mi.data); live = true;
+      try { localStorage.setItem(CACHE, JSON.stringify({ site: { show_prices: !!site.show_prices }, list: mi.data })); } catch (e) { }
+    } catch (err) {
+      console.warn('Tea Craft: could not load the menu from the database.', err);
+      let c = null; try { c = JSON.parse(localStorage.getItem(CACHE) || 'null'); } catch (e) { }
+      if (c && Array.isArray(c.list)) { site.show_prices = !!(c.site && c.site.show_prices); showMenu(c.list); }
+      else $('#drinkGrid').innerHTML = '<p class="menu-status">We couldn’t load our drinks just now. Please refresh the page, or ask us in the café.</p>';
+    }
+    if (live) applySite(); // if the database can't be reached, keep the built-in footer details
+    await loadEvents();
+    document.documentElement.dataset.shop = live ? 'live' : 'basic';
   }
   $$('.chip').forEach(c => c.onclick = () => {
     $$('.chip').forEach(x => x.setAttribute('aria-pressed', x === c));
@@ -63,5 +100,5 @@
     location.href = 'mailto:' + site.email + '?subject=' + encodeURIComponent('Join the Kawaii club') + '&body=' + encodeURIComponent('Please add me to the Kawaii club: ' + em);
     notify('Send the email that just opened to finish joining ✿');
   };
-  applySite(); load();
+  load();
 })();

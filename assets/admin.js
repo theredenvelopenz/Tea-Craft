@@ -11,19 +11,21 @@ const CATS={milk:'Milk tea',fruit:'Fruity',matcha:'Matcha',dessert:'Dessert'};
 let sb,user,tab='menu',orderFilter='active',poll,lastNew=null;const recovering=/type=recovery/.test(location.hash);
 
 if(!CFG.SUPABASE_URL||!CFG.SUPABASE_ANON_KEY||!window.supabase){
-  app.append(h('div',{class:'login'},h('div',{class:'box'},h('h1',{},'Almost ready'),h('p',{},'The admin page needs to be connected to your Supabase project first.'),
+  app.append(h('main',{class:'login'},h('div',{class:'box'},h('h1',{},'Almost ready'),h('p',{},'The admin page needs to be connected to your Supabase project first.'),
     h('ol',{class:'steps'},h('li',{},'Open ',h('code',{},'assets/config.js')),h('li',{},'Paste your Supabase Project URL and anon key'),h('li',{},'Upload the site again'),),h('p',{},'Full step-by-step instructions are in SETUP.md.'))));
   return;
 }
-sb=window.supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY);
+const KEYS=[CFG.SUPABASE_ANON_KEY,CFG.SUPABASE_ANON_KEY_ALT].filter(Boolean);const mk=k=>window.supabase.createClient(CFG.SUPABASE_URL,k);
+sb=mk(KEYS[0]);
+async function ensureKey(){if(!KEYS[1])return;try{const r=await fetch(CFG.SUPABASE_URL+'/rest/v1/site_info?select=id&limit=1',{headers:{apikey:KEYS[0]}});if(r.status===401||r.status===403)sb=mk(KEYS[1])}catch(_){}}
 const run=async p=>{const r=await p;if(r.error){say(r.error.message,true);throw r.error}return r.data};
 
-sb.auth.onAuthStateChange((ev,sess)=>{if(ev==='PASSWORD_RECOVERY')recoveryView();});
-(async()=>{const{data}=await sb.auth.getSession();if(recovering)return;if(data.session)await enter(data.session.user);else loginView()})();
+if(recovering){history.replaceState(null,'',location.pathname);sb.auth.signOut().finally(()=>loginView('Password reset links are switched off for this page. If you can’t sign in, contact the person who built your website.'))}
+(async()=>{await ensureKey();const{data}=await sb.auth.getSession();if(recovering)return;if(data.session)await enter(data.session.user);else loginView()})();
 
 /* ---------- auth ---------- */
 function loginView(msg){
-  app.replaceChildren(h('div',{class:'login'},h('form',{class:'box',id:'lf',onsubmit:async e=>{e.preventDefault();const b=$('#lb');b.disabled=true;
+  app.replaceChildren(h('main',{class:'login'},h('form',{class:'box',id:'lf',onsubmit:async e=>{e.preventDefault();const b=$('#lb');b.disabled=true;
     let email;try{email=await toEmail($('#le').value.trim())}catch(ex){b.disabled=false;return($('#lerr').textContent=/Too many/.test(ex.message||'')?ex.message:'Could not sign in right now. Please try again.')}
     const{data,error}=await sb.auth.signInWithPassword({email,password:$('#lp').value});b.disabled=false;
     if(error)return($('#lerr').textContent='That username and password don’t match. Please try again.');await enter(data.user)}},
@@ -32,14 +34,7 @@ function loginView(msg){
     h('div',{class:'fld'},h('label',{class:'l',for:'lp'},'Password'),h('input',{class:'field',id:'lp',type:'password',autocomplete:'current-password',required:true})),
     h('p',{id:'lerr',role:'alert',style:'color:#b3402e;margin:0 0 10px'}),
     h('button',{class:'btn',id:'lb',style:'width:100%'},'Sign in'),
-    h('p',{style:'text-align:center;margin:14px 0 0'},h('a',{href:'#',onclick:async e=>{e.preventDefault();const un=$('#le').value.trim();if(!un)return say('Type your username first',true);let em;try{em=await toEmail(un)}catch(ex){return say(ex.message,true)}
-      const{error}=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+'/admin'});say(error?error.message:'If that account exists, a reset link is on its way to the shop email.',!!error)}},'Forgot your password?')))));
-}
-function recoveryView(){
-  app.replaceChildren(h('div',{class:'login',id:'rec'},h('form',{class:'box',onsubmit:async e=>{e.preventDefault();const p=$('#np').value;if(p.length<10)return($('#nerr').textContent='Use at least 10 characters.');
-    const{error}=await sb.auth.updateUser({password:p});if(error)return($('#nerr').textContent=error.message);say('Password updated');location.hash='';const{data}=await sb.auth.getUser();await enter(data.user)}},
-    h('h1',{},'Choose a new password'),h('p',{},'At least 10 characters.'),h('div',{class:'fld'},h('input',{class:'field',id:'np',type:'password',autocomplete:'new-password',required:true,'aria-label':'New password'})),
-    h('p',{id:'nerr',role:'alert',style:'color:#b3402e'}),h('button',{class:'btn',style:'width:100%'},'Save password'))));
+    h('p',{class:'help',style:'text-align:center;margin:14px 0 0'},'Having trouble signing in? Contact the person who built your website.'))));
 }
 async function enter(u){
   user=u;
@@ -50,7 +45,7 @@ async function enter(u){
   shell();show(tab);
 }
 function mfaChallengeView(){
-  app.replaceChildren(h('div',{class:'login'},h('form',{class:'box',onsubmit:async e=>{e.preventDefault();const er=$('#merr'),b=$('#mb');er.textContent='';b.disabled=true;
+  app.replaceChildren(h('main',{class:'login'},h('form',{class:'box',onsubmit:async e=>{e.preventDefault();const er=$('#merr'),b=$('#mb');er.textContent='';b.disabled=true;
     const{data:f}=await sb.auth.mfa.listFactors();const fac=((f&&f.totp)||[]).find(x=>x.status==='verified');
     if(!fac){b.disabled=false;return(er.textContent='No authenticator is set up on this account.')}
     const{error}=await sb.auth.mfa.challengeAndVerify({factorId:fac.id,code:$('#mc').value.replace(/\s/g,'')});b.disabled=false;
@@ -81,7 +76,7 @@ async function mfaSettings(){
   d.showModal();
 }
 function forcePwView(){
-  app.replaceChildren(h('div',{class:'login',id:'rec'},h('form',{class:'box',onsubmit:async e=>{e.preventDefault();const p=$('#fp1').value,q=$('#fp2').value,er=$('#ferr'),b=$('#fb');
+  app.replaceChildren(h('main',{class:'login',id:'rec'},h('form',{class:'box',onsubmit:async e=>{e.preventDefault();const p=$('#fp1').value,q=$('#fp2').value,er=$('#ferr'),b=$('#fb');
     if(p.length<10)return(er.textContent='Use at least 10 characters.');if(p!==q)return(er.textContent='The two passwords don’t match.');
     b.disabled=true;er.textContent='';
     const{error}=await sb.auth.updateUser({password:p});if(error){b.disabled=false;return(er.textContent=error.message)}
@@ -96,16 +91,16 @@ function forcePwView(){
 async function signOut(){await sb.auth.signOut();clearInterval(poll);loginView('You’re signed out.')}
 
 /* ---------- shell ---------- */
-const TABS=[['menu','Menu'],['site','Shop info'],['news','Newsletter']];
+const TABS=[['menu','Menu'],['events','Events'],['site','Shop info'],['news','Newsletter']];
 function shell(){
   app.replaceChildren(
-    h('header',{class:'top'},h('div',{class:'in'},h('div',{class:'brand'},'Tea Craft',h('small',{},'admin')),h('a',{href:'/',target:'_blank',rel:'noopener'},'View website ↗'),
+    h('header',{class:'top'},h('div',{class:'in'},h('div',{class:'brand'},'Tea Craft',h('small',{},'admin')),h('a',{href:'/',target:'_blank',rel:'noopener'},'View website ↗'),h('a',{href:'/status',target:'_blank',rel:'noopener'},'Check connection'),
       h('button',{class:'btn ghost sm',onclick:mfaSettings},'Two-step login'),h('button',{class:'btn ghost sm',onclick:changePw},'Change password'),h('button',{class:'btn ghost sm',onclick:signOut},'Sign out')),
       h('nav',{class:'tabs',role:'tablist'},TABS.map(([k,n])=>h('button',{role:'tab',id:'t-'+k,'aria-selected':String(k===tab),onclick:()=>show(k)},n,k==='orders'&&h('span',{class:'badge',id:'ob',hidden:true}))))),
     h('main',{id:'main'}));
 }
 function show(k){tab=k;document.querySelectorAll('nav.tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.id==='t-'+k)));
-  ({orders:ordersView,menu:menuView,addons:addonsView,bookings:bookingsView,site:siteView,news:newsView})[k]().catch(()=>{})}
+  ({events:eventsView,orders:ordersView,menu:menuView,addons:addonsView,bookings:bookingsView,site:siteView,news:newsView})[k]().catch(()=>{})}
 async function changePw(){const p=prompt('Type a new password (at least 10 characters):');if(!p)return;if(p.length<10)return say('Use at least 10 characters',true);
   const{error}=await sb.auth.updateUser({password:p});say(error?error.message:'Password updated',!!error)}
 async function refreshBadge(){
@@ -140,9 +135,12 @@ async function ordersView(quiet){
 async function menuView(){
   const rows=await run(sb.from('menu_items').select('*').order('sort_order').order('created_at'));
   const si=await sb.from('site_info').select('show_prices').eq('id',1).maybeSingle();const pricesShown=!!(si.data&&si.data.show_prices);
+  const legacy=rows.filter(m=>/^assets\//.test(m.image_url||''));
+  if(legacy.length&&!menuView.busy&&!sessionStorage.getItem('tc_mig_fail')){menuView.busy=true;migratePhotos(legacy).then(n=>{menuView.busy=false;if(n){say('Moved '+n+' built-in photo'+(n>1?'s':'')+' into your photo storage');if(tab==='menu')menuView()}})}
   const upd=async(id,patch,msg)=>{await run(sb.from('menu_items').update(patch).eq('id',id));say(msg||'Saved');};
   const move=async(i,d)=>{const a=rows[i],b=rows[i+d];if(!b)return;await run(sb.from('menu_items').update({sort_order:b.sort_order}).eq('id',a.id));await run(sb.from('menu_items').update({sort_order:a.sort_order===b.sort_order?a.sort_order+d:a.sort_order}).eq('id',b.id));menuView()};
   put(h('div',{class:'head'},h('h2',{},'Menu'),h('button',{class:'btn',onclick:()=>itemForm(null,rows)},'+ Add a new tea')),
+    h('label',{class:'switch',style:'margin:0 0 10px;display:flex'},h('input',{type:'checkbox',checked:pricesShown,onchange:async e=>{const{error}=await sb.from('site_info').update({show_prices:e.target.checked}).eq('id',1);if(error){e.target.checked=!e.target.checked;return say(error.message,true)}say(e.target.checked?'Prices are now SHOWN on the website':'Prices are now hidden on the website');menuView()}}),'Show prices on the website menu'),
     h('p',{class:'help'},'Change a price and press Enter or click away to save. Use “Change photo” under a picture to replace it. “Sold out” keeps the drink visible but not orderable. Untick “Visible” to take it off the website without deleting it.'+(pricesShown?'':' Prices are saved but hidden on the website for now (switch them on in Shop info).')+''),
     rows.length?rows.map((m,i)=>h('div',{class:'card menu-row'},
       h('div',{style:'text-align:center'},safeUrl(m.image_url)?h('img',{src:safeUrl(m.image_url),alt:'Photo of '+m.name,loading:'lazy'}):h('div',{class:'thumb'},'🧋'),h('label',{class:'btn ghost sm',style:'margin-top:6px;display:inline-block;cursor:pointer'},'Change photo',h('input',{type:'file',accept:'image/*',hidden:true,'aria-label':'Choose a new photo for '+m.name,onchange:async e=>{const f=e.target.files[0];if(!f)return;try{say('Uploading photo…');const url=await uploadImage(f);await run(sb.from('menu_items').update({image_url:url}).eq('id',m.id));say('Photo updated');menuView()}catch(er){say(er.message||'Upload failed',true)}}}))),
@@ -171,18 +169,74 @@ function itemForm(m,rows){
     h('div',{class:'grid2'},h('div',{class:'fld'},h('label',{class:'l',for:'fc'},'Category'),h('select',{class:'field',id:'fc'},Object.entries(CATS).map(([k,n])=>h('option',{value:k,selected:m&&m.category===k},n)))),
       h('div',{class:'fld'},h('label',{class:'l',for:'fb'},'Label on the photo (optional)'),h('input',{class:'field',id:'fb',maxlength:'24',placeholder:'e.g. New or Cloud series',value:m?m.badge:''}))),
     h('div',{class:'fld'},h('label',{class:'l'},'Photo'),h('div',{class:'row'},prev,h('div',{},h('input',{type:'file',id:'ff',accept:'image/*',onchange:async e=>{const file=e.target.files[0];if(!file)return;try{say('Uploading photo…');img=await uploadImage(file);setPrev();say('Photo added')}catch(er){say(er.message||'Upload failed',true)}}}),
-      h('div',{class:'help'},'Any photo works. It’s resized automatically. Square photos look best.'),img&&h('button',{type:'button',class:'btn ghost sm',onclick:()=>{img='';setPrev()}},'Remove photo')))),
+      h('div',{class:'help'},'Any photo works and is resized automatically. Animated GIFs stay animated (up to 4 MB). Square pictures look best.'),img&&h('button',{type:'button',class:'btn ghost sm',onclick:()=>{img='';setPrev()}},'Remove photo')))),
     h('div',{class:'row',style:'margin:0 0 16px'},h('label',{class:'switch'},h('input',{type:'checkbox',id:'fa',checked:m?m.is_available:true}),'In stock'),h('label',{class:'switch'},h('input',{type:'checkbox',id:'fv',checked:m?m.is_active:true}),'Show on website')),
     h('div',{class:'row',style:'justify-content:flex-end'},h('button',{type:'button',class:'btn ghost',onclick:()=>d.close()},'Cancel'),h('button',{class:'btn',id:'sv'},m?'Save changes':'Add to menu')));
   d.replaceChildren(f);d.showModal();
 }
+async function migratePhotos(list){
+  let n=0;
+  for(const m of list){
+    try{
+      const resp=await fetch('/'+m.image_url.replace(/^\/+/,''));if(!resp.ok)throw new Error('missing '+m.image_url);
+      const blob=await resp.blob();const url=await uploadImage(new File([blob],'photo.webp',{type:blob.type||'image/webp'}));
+      const{error}=await sb.from('menu_items').update({image_url:url}).eq('id',m.id);if(error)throw error;n++;
+    }catch(e){sessionStorage.setItem('tc_mig_fail','1');console.warn('photo move skipped',e)}
+  }
+  return n;
+}
+const GIF_MAX=4*1024*1024;
 async function uploadImage(file){
+  if(file.type==='image/gif'||/\.gif$/i.test(file.name||'')){   // keep animated GIFs exactly as they are (canvas would flatten them)
+    if(file.size>GIF_MAX)throw new Error('That GIF is '+(file.size/1048576).toFixed(1)+' MB. Please make it under 4 MB (free tools like ezgif.com can shrink it) so the website stays fast.');
+    const gp=(crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(16).slice(2))+'.gif';
+    const{error:ge}=await sb.storage.from('menu-images').upload(gp,file,{contentType:'image/gif',cacheControl:'31536000'});if(ge)throw ge;
+    return sb.storage.from('menu-images').getPublicUrl(gp).data.publicUrl;
+  }
   const bmp=await createImageBitmap(file),max=900,sc=Math.min(1,max/Math.max(bmp.width,bmp.height)),c=document.createElement('canvas');c.width=Math.round(bmp.width*sc);c.height=Math.round(bmp.height*sc);
   c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
   const blob=await new Promise(r=>c.toBlob(r,'image/webp',.85));if(!blob)throw new Error('Could not read that image');
   const path=(crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(16).slice(2))+'.webp';
   const{error}=await sb.storage.from('menu-images').upload(path,blob,{contentType:'image/webp',cacheControl:'31536000'});if(error)throw error;
   return sb.storage.from('menu-images').getPublicUrl(path).data.publicUrl;
+}
+
+/* ---------- events & workshops ---------- */
+const EV_COLORS={pink:['Pink','#f4e6f0'],mint:['Mint','#e3f0e8'],peach:['Peach','#f8e6d0'],lilac:['Lilac','#e5e2f5']};
+const EV_ICONS=['📿','🌙','💅','🏖️','🎨','🧋','✨','🌸','🎂','🕯️','🎶','🧵','🌈','🐚'];
+async function eventsView(){
+  const rows=await run(sb.from('events').select('*').order('sort_order').order('created_at'));
+  const upd=async(id,patch,msg)=>{await run(sb.from('events').update(patch).eq('id',id));say(msg||'Saved')};
+  const move=async(i,d)=>{const a=rows[i],b=rows[i+d];if(!b)return;await run(sb.from('events').update({sort_order:b.sort_order}).eq('id',a.id));await run(sb.from('events').update({sort_order:a.sort_order===b.sort_order?a.sort_order+d:a.sort_order}).eq('id',b.id));eventsView()};
+  put(h('div',{class:'head'},h('h2',{},'Events & workshops'),h('button',{class:'btn',onclick:()=>eventForm(null,rows)},'+ Add an event')),
+    h('p',{class:'help'},'These are the cards under “Good things are on the calendar” on the website. Change the day and time, title or description. Untick “Visible” to hide an event without deleting it.'),
+    rows.length?rows.map((e,i)=>h('div',{class:'card menu-row',style:'border-left:10px solid '+(EV_COLORS[e.color]||EV_COLORS.pink)[1]},
+      h('div',{style:'font-size:38px;text-align:center','aria-hidden':'true'},e.emoji),
+      h('div',{},h('h3',{},e.title),h('div',{class:'meta'},(e.when_text||'No day or time set')+' · '+(e.description||'').slice(0,80))),
+      h('div',{class:'ctrls'},
+        h('label',{class:'switch'},h('input',{type:'checkbox',checked:e.is_active,onchange:ev=>upd(e.id,{is_active:ev.target.checked},ev.target.checked?'Shown on website':'Hidden from website')}),'Visible'),
+        h('button',{class:'btn ghost sm','aria-label':'Move up',onclick:()=>move(i,-1),disabled:i===0},'↑'),h('button',{class:'btn ghost sm','aria-label':'Move down',onclick:()=>move(i,1),disabled:i===rows.length-1},'↓'),
+        h('button',{class:'btn ghost sm',onclick:()=>eventForm(e,rows)},'Edit'),
+        h('button',{class:'btn danger sm',onclick:async()=>{if(confirm('Delete “'+e.title+'”? This can’t be undone. (Untick Visible to hide it instead.)')){await run(sb.from('events').delete().eq('id',e.id));say('Deleted');eventsView()}}},'Delete')))):h('div',{class:'empty card'},'No events yet. Add your first one!'));
+}
+function eventForm(e,rows){
+  const d=$('#dlg');
+  const f=h('form',{method:'dialog',onsubmit:async ev=>{ev.preventDefault();const b=$('#evsv');b.disabled=true;
+    const row={when_text:$('#evw').value.trim(),title:$('#evt').value.trim(),description:$('#evd').value.trim(),emoji:($('#evi').value.trim()||'✨'),color:$('#evc').value,is_active:$('#evv').checked};
+    if(!row.title){b.disabled=false;return say('Please add a title',true)}
+    try{if(e)await run(sb.from('events').update(row).eq('id',e.id));else{row.sort_order=Math.max(0,...rows.map(r=>r.sort_order))+10;await run(sb.from('events').insert(row))}
+      d.close();say(e?'Saved':'Event added');eventsView()}catch(_){b.disabled=false}}},
+    h('h3',{style:'margin:0 0 14px;font-size:1.3rem'},e?'Edit event':'Add an event'),
+    h('div',{class:'fld'},h('label',{class:'l',for:'evw'},'Day and time'),h('input',{class:'field',id:'evw',maxlength:'40',placeholder:'e.g. Saturday · 11 AM  or  Sat 14 Dec · 2 PM',value:e?e.when_text:''}),h('div',{class:'help'},'Type it however you like. This is shown exactly as written.')),
+    h('div',{class:'fld'},h('label',{class:'l',for:'evt'},'Event title'),h('input',{class:'field',id:'evt',maxlength:'80',required:true,value:e?e.title:''})),
+    h('div',{class:'fld'},h('label',{class:'l',for:'evd'},'Description'),h('textarea',{class:'field',id:'evd',maxlength:'240'},e?e.description:'')),
+    h('div',{class:'grid2'},
+      h('div',{class:'fld'},h('label',{class:'l',for:'evi'},'Icon (emoji)'),h('input',{class:'field',id:'evi',maxlength:'8',value:e?e.emoji:'✨','aria-describedby':'evip'}),
+        h('div',{id:'evip',class:'row',style:'flex-wrap:wrap;gap:4px;margin-top:6px'},EV_ICONS.map(ic=>h('button',{type:'button',class:'btn ghost sm',style:'padding:4px 8px;min-height:34px;font-size:1.1rem','aria-label':'Use '+ic,onclick:()=>{$('#evi').value=ic}},ic)))),
+      h('div',{class:'fld'},h('label',{class:'l',for:'evc'},'Card colour'),h('select',{class:'field',id:'evc'},Object.entries(EV_COLORS).map(([k,v])=>h('option',{value:k,selected:e?e.color===k:k==='pink'},v[0]))))),
+    h('div',{class:'row',style:'margin:0 0 16px'},h('label',{class:'switch'},h('input',{type:'checkbox',id:'evv',checked:e?e.is_active:true}),'Visible on the website')),
+    h('div',{class:'row',style:'justify-content:flex-end'},h('button',{type:'button',class:'btn ghost',onclick:()=>d.close()},'Cancel'),h('button',{class:'btn',id:'evsv'},e?'Save changes':'Add event')));
+  d.replaceChildren(f);d.showModal();
 }
 
 /* ---------- sizes & toppings ---------- */
